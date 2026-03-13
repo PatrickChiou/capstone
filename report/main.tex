@@ -1,47 +1,205 @@
 \documentclass[conference]{IEEEtran}
 
-\usepackage{graphicx}
 \usepackage{cite}
-
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
 \begin{document}
 
-\title{Dual-Band 24/77 GHz Radar Fusion for Obstacle Detection in Occluded Environments}
+\title{Understanding the 24 GHz and 77 GHz FMCW Radar: A Step Toward Dual-Band Radar Fusion}
 
 \author{
-\IEEEauthorblockN{Patrick Chiou, Team Member, Team Member}
-\IEEEauthorblockA{Rice University}
+\IEEEauthorblockN{Patrick Chiou}
+\IEEEauthorblockA{
+Department of Electrical and Computer Engineering\\
+Rice University\\
+Houston, TX, USA
+}
 }
 
 \maketitle
 
 \begin{abstract}
-This project investigates a dual-band radar fusion system combining 24 GHz and 77 GHz radars for navigation in occluded and cluttered outdoor environments. Cameras and LiDAR degrade in fog, smoke, and non-line-of-sight conditions, while mmWave radar offers robustness but suffers from frequency-dependent trade-offs. The proposed system integrates a 24 GHz radar for better penetration and a 77 GHz radar for higher spatial resolution. Through hardware integration and signal processing pipelines, we analyze the complementary characteristics of both sensors and explore a fusion strategy for improved obstacle detection.
+
+Autonomous navigation in complex environments—such as foggy forests, smoke-filled areas, or cluttered outdoor spaces—requires sensing systems that can reliably perceive obstacles even when direct line-of-sight (LoS) observation is obstructed. Electro-Optical and infrared cameras (EO-IR) and LiDAR sensors, while providing high-resolution perception, suffer from severe degradation in adverse conditions such as rain, fog, or smoke, and fundamentally cannot sense beyond solid occlusions such as trees or dense foliage. 
+
+Millimeter-wave (mmWave) radar offers strong robustness to occlusion due to its ability to penetrate fog, rain, and smoke. However, traditional single-band radar systems introduce an inherent trade-off. 24 GHz radar provides penetration capability and long-range coverage but exhibits coarse range resolution, while 77 GHz radar delivers high range resolution but suffers from poorer penetration in cluttered environments. 
+
+To improve the data provided by a mmWave radar system, we investigate the simultaneous use of 24 GHz and 77 GHz Industrial, Scientific, and Medical (ISM) band radars to leverage the complementary strengths of both sensing modalities.
+
 \end{abstract}
+
+\begin{IEEEkeywords}
+mmWave radar, FMCW radar, radar sensing
+\end{IEEEkeywords}
 
 \section{Introduction}
 
-Autonomous navigation in cluttered outdoor environments remains challenging due to occlusions, foliage, and adverse weather. Cameras and LiDAR provide high resolution but degrade under fog, smoke, and non-line-of-sight conditions. mmWave radar is robust to such conditions but single-frequency systems suffer from trade-offs between penetration and spatial resolution.
+Autonomous navigation in complex environments—such as foggy forests, smoke-filled areas, or cluttered outdoor spaces—requires sensing systems that can reliably perceive obstacles even when direct line-of-sight (LoS) observation is obstructed. Electro-Optical and infrared cameras (EO-IR) and LiDAR sensors, while providing high-resolution perception, suffer from severe degradation in adverse conditions such as rain, fog, or smoke, and fundamentally cannot sense beyond solid occlusions such as trees or dense foliage.
 
-\section{Methods}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.9\linewidth]{fig6.png}
+\caption{Example application scenario illustrating the need for robust mmWave sensing.}
+\label{fig:scenario}
+\end{figure}
 
-Our system integrates a 24 GHz TinyRad radar and a 77 GHz TI IWR1843 radar. Radar data is processed through range and Doppler FFT to generate range-angle maps. A fusion pipeline is developed to synchronize both sensors and combine their detections.
+Millimeter-wave (mmWave) radar, by contrast, offers strong robustness to occlusion due to its ability to penetrate fog, rain, and smoke. However, traditional single-band radar systems introduce an inherent trade-off:
 
-\section{Results}
+\begin{itemize}
+\item 24 GHz Radar (TinyRad): Provides penetration capability and long-range coverage, but exhibits coarse range resolution.
+\item 77 GHz Radar (IWR1843Boost): Delivers high range resolution, but suffers from poorer penetration in adverse weather or cluttered environments.
+\end{itemize}
 
-Initial experiments show that the 77 GHz radar provides significantly higher spatial resolution while the 24 GHz radar demonstrates stronger penetration through foliage.
+To improve the data provided by a mmWave radar system, we propose to simultaneously use 24 GHz and 77 GHz Industrial, Scientific, and Medical (ISM) band radars, augmenting the data from each to provide higher-fidelity sensing.
+
+\section{Hardware Differences}
+
+To fully leverage the complementary strengths of the two radars, we first analyze their fundamental differences.
+
+\begin{table}[htbp]
+\caption{Comparison of Hardware Specifications Between 24 GHz and 77 GHz Radars}
+\centering
+\begin{tabular}{ccccc}
+\toprule
+Band & Bandwidth & Range Res. & Azimuth Res. & Virtual Array \\
+\midrule
+24 GHz & 0.25 GHz & 60 cm & $20^\circ$ & 2 TX $\times$ 4 RX \\
+77 GHz & 4 GHz & 3.75 cm & $14^\circ$ & 3 TX $\times$ 4 RX \\
+\bottomrule
+\end{tabular}
+\label{tab:hardware}
+\end{table}
+
+The virtual array column indicates the effective synthesized receive antennas formed by combining transmit and receive antennas to improve angular resolution. The 77 GHz board has transmit antennas arranged at different elevations and is capable of extracting elevation information, though this capability is not used in the current experiments.
+
+\section{Method: Range–Angle Profile}
+
+Both TinyRad (24 GHz) and IWR1843Boost (77 GHz) provide access to baseband IQ data that has already been dechirped on the device. Each received chirp contains a frequency ramp whose beat frequency encodes the time-of-flight (ToF) of the reflected signal.
+
+\subsection{Range FFT}
+
+In an FMCW radar, the beat frequency produced after dechirping is sampled at rate $f_s$, and the 1D FFT converts these samples into discrete frequency bins
+
+\begin{equation}
+f_{beat} = (0 : N_{fft}-1)\frac{f_s}{N_{fft}}
+\end{equation}
+
+Each beat frequency corresponds to a physical range through
+
+\begin{equation}
+RangeBin = f_{beat} \times \frac{c}{2 \cdot slope}
+\end{equation}
+
+where $c$ is the speed of light and $slope = \frac{B}{T}$ is the FMCW chirp slope determined by bandwidth $B$ and chirp ramp time $T$. Thus, the sample rate $f_s$, FFT size $N_{fft}$, and FMCW bandwidth together determine the spacing and extent of the discrete range bins.
+
+\subsection{Beamforming Across Rx}
+
+For each range bin $r$, the complex signal from the $m$th antenna is $s_m(r)$. A delay-and-sum beamformer estimates the response at azimuth angle $\theta$:
+
+\begin{equation}
+RA(r,\theta) =
+\sum_{m=1}^{M}
+s_m(r)
+e^{-j(\frac{2\pi}{\lambda})(\frac{m\lambda}{2})\sin\theta}
+\end{equation}
+
+This forms a per-chirp range–angle map.
+
+\subsection{Chirp Accumulation}
+
+Beamformed power is averaged across $N$ chirps to suppress uncorrelated noise:
+
+\begin{equation}
+RA_{avg}(r,\theta) =
+\frac{1}{N}
+\sum_{k=1}^{N}
+|RA^{(k)}(r,\theta)|^2
+\end{equation}
+
+\subsection{Range–Angle Heatmap}
+
+The final 2D map uses range on the vertical axis, azimuth on the horizontal axis, and color intensity to represent reflected signal strength. Brighter regions correspond to stronger radar returns and indicate object presence.
+
+\section{Experimental Results}
+
+\subsection{Experiment 1: Detecting a Corner Reflector Positioned Between Two Trees}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.9\linewidth]{fig1.png}}
+\caption{Experimental setup of Experiment 1}
+\end{figure}
+
+To evaluate the penetration ability of both radars, we placed a corner reflector between two trees at multiple distances.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.9\linewidth]{fig2.png}}
+\caption{TinyRad (24 GHz) range–angle profiles for different reflector distances}
+\end{figure}
+
+Across all measurements, both the pole and the closer tree appear as strong returns near the 5 m range.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.9\linewidth]{fig3.png}}
+\caption{IWR1843Boost (77 GHz) range–angle profiles for different reflector distances}
+\end{figure}
+
+When the reflector is placed about 10 m behind the closer tree, TinyRad shows a noticeable region at the reflector’s expected range and angle. However, the IWR1843Boost radar does not detect the reflector under the same occlusion conditions.
+
+\subsection{Experiment 2: Real-time Detection of People}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.9\linewidth]{fig4.png}}
+\caption{Snapshot with 24GHz, 77GHz, Difference Between Radars, and RGB Image}
+\end{figure}
+
+In the second experiment, a person walked within the radar field of view. The chirp settings were modified on the IWR1843Boost such that even though it is capable of a 4 GHz frequency band, it would only use a 250 MHz frequency band so that the range bins would have the same distance resolution as the TinyRad. 
+
+The environment for this experiment consisted of a single tree approximately 7 meters from the test rig and a brick wall approximately 14 meters away. In both radars, the response is dominated by the brick wall while the tree is also visible.
+
+The most interesting observation is that the 24 GHz radar does not show significant evidence of the person moving around, while the 77 GHz radar does. This might indicate that the person is not reflective enough to 24 GHz signals.
+
+\subsection{Experiment 3: Moving Radars Past Objects}
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=0.9\linewidth]{fig5.png}}
+\caption{Snapshot with 24GHz, 77GHz, Difference Between Radars, and RGB Image}
+\end{figure}
+
+The third experiment used the same setup as experiment 2, but the radar system was moved past several objects. In this scenario, the radars were moved past one tree and then approached another tree while two people walked toward the sensors.
+
+This snapshot shows several interesting observations. The 77 GHz radar does not show the people approaching the radar in this frame, possibly due to chirp settings limiting the maximum detectable velocity. The 24 GHz TinyRad radar distinguishes the tree and people more clearly, although a ghost point appears near the tree.
+
+Both experiments demonstrate that the quality of data from each radar board is stronger in different situations, suggesting that combining both radar bands could improve sensing performance.
 
 \section{Discussion}
 
-Current work focuses on synchronizing the two radar systems and improving the fusion pipeline for denser obstacle detection.
+The experiments demonstrate that the two radar systems exhibit complementary sensing characteristics. 
+The 24 GHz radar shows stronger capability in detecting objects through partial occlusion such as trees, which may be attributed to its longer wavelength and improved penetration ability. 
+In contrast, the 77 GHz radar provides finer spatial resolution and can more clearly capture small objects such as human motion under line-of-sight conditions.
+
+These results suggest that relying on a single radar band may lead to incomplete environmental perception. 
+By combining the strengths of both frequency bands, a dual-band radar system has the potential to provide more reliable sensing in complex outdoor environments.
+
+However, several limitations remain. The current experiments lack accurate ground-truth measurements, making it difficult to quantitatively evaluate detection performance. Additionally, the radar parameters were not fully optimized for all scenarios. Future work will focus on collecting synchronized multimodal datasets and exploring sensor fusion methods to combine the complementary information from both radars.
 
 \section*{Acknowledgements}
 
-We thank the course instructors for their support and guidance.
+The author would like to thank the instructors and teaching staff of the course for their guidance and feedback. 
+Support from the Rice University Electrical and Computer Engineering department is also gratefully acknowledged.
 
 \section*{CRediT Author Statement}
 
-Patrick Chiou: software development, radar signal processing, data analysis, report writing.
+Patrick Chiou: Conceptualization, Methodology, Software, Data Collection, Investigation, Visualization, Writing – Original Draft, Writing – Review \& Editing.
 
-\bibliographystyle{IEEEtran}
+\begin{thebibliography}{00}
+
+\bibitem{b1}
+Analog Devices, ``Evaluating the TinyRad 24 GHz demonstration platform,'' 2020.
+
+\bibitem{b2}
+Texas Instruments, ``IWR1843BOOST mmWave radar evaluation module,'' 2024.
+
+\end{thebibliography}
 
 \end{document}
