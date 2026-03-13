@@ -1,0 +1,47 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage{graphicx}
+\usepackage{cite}
+
+\begin{document}
+
+\title{Dual-Band 24/77 GHz Radar Fusion for Obstacle Detection in Occluded Environments}
+
+\author{
+\IEEEauthorblockN{Patrick Chiou, Team Member, Team Member}
+\IEEEauthorblockA{Rice University}
+}
+
+\maketitle
+
+\begin{abstract}
+This project investigates a dual-band radar fusion system combining 24 GHz and 77 GHz radars for navigation in occluded and cluttered outdoor environments. Cameras and LiDAR degrade in fog, smoke, and non-line-of-sight conditions, while mmWave radar offers robustness but suffers from frequency-dependent trade-offs. The proposed system integrates a 24 GHz radar for better penetration and a 77 GHz radar for higher spatial resolution. Through hardware integration and signal processing pipelines, we analyze the complementary characteristics of both sensors and explore a fusion strategy for improved obstacle detection.
+\end{abstract}
+
+\section{Introduction}
+
+Autonomous navigation in cluttered outdoor environments remains challenging due to occlusions, foliage, and adverse weather. Cameras and LiDAR provide high resolution but degrade under fog, smoke, and non-line-of-sight conditions. mmWave radar is robust to such conditions but single-frequency systems suffer from trade-offs between penetration and spatial resolution.
+
+\section{Methods}
+
+Our system integrates a 24 GHz TinyRad radar and a 77 GHz TI IWR1843 radar. Radar data is processed through range and Doppler FFT to generate range-angle maps. A fusion pipeline is developed to synchronize both sensors and combine their detections.
+
+\section{Results}
+
+Initial experiments show that the 77 GHz radar provides significantly higher spatial resolution while the 24 GHz radar demonstrates stronger penetration through foliage.
+
+\section{Discussion}
+
+Current work focuses on synchronizing the two radar systems and improving the fusion pipeline for denser obstacle detection.
+
+\section*{Acknowledgements}
+
+We thank the course instructors for their support and guidance.
+
+\section*{CRediT Author Statement}
+
+Patrick Chiou: software development, radar signal processing, data analysis, report writing.
+
+\bibliographystyle{IEEEtran}
+
+\end{document}
