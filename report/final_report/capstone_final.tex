@@ -5,6 +5,7 @@
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{url}
+\usepackage{array}
 
 \graphicspath{{figures/}}
 
@@ -24,40 +25,29 @@ Houston, TX, USA
 \maketitle
 
 \begin{abstract}
-Reliable drone navigation in forests requires sensing that remains useful under clutter, occlusion, fog, and smoke, where camera and LiDAR perception can degrade. This project studies dual-band millimeter-wave radar fusion for high-speed forest navigation at 20 m/s. The sensing platform combines a TinyRad 24 GHz radar, an IWR1843 77 GHz radar, and stereo imagery, captured at the highest available sensor rates and aligned offline. Because large-scale outdoor dual-radar data are difficult to collect, especially at flight speed, we also developed a simulation direction. The initial Blender-to-depth-to-radar pipeline was revised to a Blender 3D model-to-point-cloud-to-radar pipeline, and a diffusion model was trained to map LiDAR bird's-eye-view inputs to radar bird's-eye-view outputs. Preliminary results on IQ1M splits show feasible radar-BEV generation, while highlighting the ambiguity and data gap that motivate future 24/77 GHz fusion.
+Reliable drone navigation in forests requires sensing that remains useful under clutter, occlusion, fog, and smoke, where camera and LiDAR perception can degrade. This project studies dual-band millimeter-wave radar for high-speed navigation at 20 m/s using a TinyRad 24 GHz radar, an IWR1843 77 GHz radar, and stereo imagery. Because large-scale outdoor dual-radar data are difficult to collect at flight speed, the project also develops a simulation and learning direction. The original Blender-to-depth-to-radar pipeline was retained as an initial design, then revised to a Blender 3D model-to-point-cloud-to-radar pipeline. A diffusion model was further trained to map LiDAR bird's-eye-view inputs to radar bird's-eye-view outputs. The final results highlight the complementary strengths of the two radar bands and the central role of data generation for future radar fusion.
 \end{abstract}
 
 \begin{IEEEkeywords}
-dual-band radar, mmWave radar, drone perception, diffusion model, bird's-eye view
+dual-band radar, mmWave radar, drone perception, simulation pipeline, diffusion model
 \end{IEEEkeywords}
 
 \section{Introduction}
 
-Autonomous drone navigation in forest environments is difficult because the sensor must remain useful in fog, smoke, clutter, and partial occlusion by trees and obstacles. Camera and LiDAR sensing provide useful geometric information, but they are sensitive to weather and cannot directly perceive through occlusion. In contrast, mmWave radar is more robust to adverse weather and can handle partial occlusion, making it a useful sensing modality for high-speed navigation.
+Autonomous drone navigation in forest environments is difficult because the sensing system must remain useful in fog, smoke, clutter, and partial occlusion by trees. Camera and LiDAR sensing provide useful geometric information, but they are sensitive to weather and cannot directly perceive through occlusion. In contrast, mmWave radar is more robust to adverse weather and can handle partial occlusion, making it attractive for high-speed forest navigation.
 
-The goal of this project is to enable safe drone navigation in forest environments at 20 m/s. A single radar band, however, introduces a trade-off. The TinyRad 24 GHz radar \cite{tinyrad} offers stronger penetration but lower resolution, while the IWR1843 77 GHz radar \cite{iwr1843} offers higher resolution but weaker penetration. The project therefore studies dual-band radar fusion, where the two radars provide complementary measurements rather than acting as independent replacements for one another.
+The goal of this project is to enable safe drone navigation in forest environments at 20 m/s. A single radar band, however, introduces a trade-off. The 24 GHz TinyRad platform \cite{tinyrad} provides stronger penetration but lower resolution, while the 77 GHz IWR1843 platform \cite{iwr1843} provides higher resolution but weaker penetration. The project therefore studies dual-band radar fusion, where the two radars provide complementary measurements rather than acting as interchangeable sensors.
+
+This motivation appears consistently across the final presentation materials. The slides emphasize two linked ideas: first, radar is attractive because it remains useful where camera and LiDAR perception degrade; second, using only one radar band still leaves a sensing gap. The project is therefore framed not only as a hardware integration task, but also as a data-generation and representation problem in which the sensing modality, the capture pipeline, and the learning formulation must all be designed together.
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=0.92\linewidth]{occlusion_problem.png}
-\caption{Occluded forest navigation scenario motivating radar perception. Trees can block direct sensing paths, while useful radar reflections may still be available through partial occlusion.}
+\includegraphics[width=0.96\linewidth]{occlusion_problem.png}
+\caption{Occluded forest navigation scenario motivating radar perception. Trees can block direct sensing paths, while useful radar returns may still be available through partial occlusion.}
 \label{fig:occlusion}
 \end{figure}
 
-Three challenges guided the work. First, perception must function in occluded environments where the drone needs to reason about trees and obstacles. Second, multi-sensor integration is difficult because the 24 GHz radar, 77 GHz radar, and stereo camera data must be aligned before fusion. Third, there is no large-scale outdoor dual-frequency radar dataset for this setting, limiting training and evaluation.
-
-\section{Methods}
-
-\subsection{Multi-Sensor Capture System}
-
-We built a capture system that combines a TinyRad 24 GHz radar, an IWR1843 77 GHz radar, and stereo imagery. The system captures each sensor at the highest possible frequency, then uses offline alignment and synchronization to maintain temporal consistency across modalities. An indoor dataset was collected first for initial evaluation before moving toward more challenging outdoor forest data.
-
-\begin{figure}[t]
-\centering
-\includegraphics[width=0.58\linewidth]{capture_system.png}
-\caption{Multi-sensor capture system containing the 24 GHz radar, 77 GHz radar, and stereo camera.}
-\label{fig:capture}
-\end{figure}
+The final slides identify three main challenges. First, perception must function in occluded environments where the drone needs to reason about trees and obstacles. Second, multi-sensor integration is difficult because the 24 GHz radar, 77 GHz radar, and stereo camera data must be aligned before they can be fused. Third, there is no large-scale outdoor dual-frequency radar dataset for this setting, limiting both training and evaluation.
 
 \begin{table}[t]
 \caption{Dual-Band Radar Trade-Off Used in the Project}
@@ -70,48 +60,117 @@ Radar band & Strength & Limitation \\
 77 GHz & High resolution & Weak penetration \\
 \bottomrule
 \end{tabular}
-\label{tab:radar_tradeoff}
+\label{tab:tradeoff}
 \end{table}
 
-\subsection{Simulation Pipeline}
+\section{Methods}
 
-The project initially proposed a simulation pipeline from Blender to depth maps, then from depth maps to radar representations, and finally to training. This direction was motivated by the difficulty of collecting large-scale dual-radar data at 20 m/s in forest environments.
+\subsection{Sensing Hardware and Capture System}
 
-The pipeline was then updated to use a Blender 3D model, generate a LiDAR-like point cloud, convert that point cloud to a radar representation, and use the generated data for training. The revised pipeline was chosen because a point-cloud intermediate representation is closer to the LiDAR BEV input used by the learning model than a depth-only representation.
+The sensing hardware in the final project consists of a TinyRad 24 GHz radar, an IWR1843 77 GHz radar, and stereo imagery. Figure~\ref{fig:boards} shows the two radar boards used in the project, while Fig.~\ref{fig:capture} shows the assembled capture rig.
 
-\subsection{LiDAR BEV to Radar BEV Model}
+\begin{figure}[t]
+\centering
+\begin{minipage}{0.47\linewidth}
+\centering
+\includegraphics[width=0.92\linewidth]{radar_24_board.png}\\
+\footnotesize TinyRad 24 GHz
+\end{minipage}
+\hfill
+\begin{minipage}{0.47\linewidth}
+\centering
+\includegraphics[width=0.76\linewidth]{radar_77_board.png}\\
+\footnotesize IWR1843 77 GHz
+\end{minipage}
+\caption{The two radar boards used in the project.}
+\label{fig:boards}
+\end{figure}
 
-The learning problem is to map a clean geometric LiDAR BEV input to a noisy and sparse radar BEV output:
+The project captures each sensor at the highest possible frequency, then performs offline alignment and synchronization. This design follows the current-progress slide: the goal was first to set up the capture system, then to collect an indoor dataset for initial evaluation before moving to more difficult outdoor forest scenarios. In practical terms, the capture rig provides the synchronized multimodal input needed for later comparison between 24 GHz radar, 77 GHz radar, and image-derived geometry.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.66\linewidth]{capture_system.png}
+\caption{Multi-sensor capture system containing the 24 GHz radar, 77 GHz radar, and stereo camera.}
+\label{fig:capture}
+\end{figure}
+
+\subsection{Simulation Pipeline Evolution}
+
+Because large-scale outdoor dual-radar data are difficult to collect, the project also developed a simulation pipeline. The final slides explicitly use Blender \cite{blender} as the environment-construction tool. The first design, referred to in the final slides as the \emph{old pipeline}, was:
+\begin{equation}
+\text{Blender} \rightarrow \text{Depth} \rightarrow \text{Radar} \rightarrow \text{Training}.
+\end{equation}
+Its steps were to build a forest environment in Blender, generate depth maps, and convert depth into a radar representation for downstream training. This pipeline treats depth as the intermediate geometric description passed into radar synthesis.
+
+The second design, referred to as the \emph{new pipeline}, was:
+\begin{equation}
+\text{Blender 3D model} \rightarrow \text{Point cloud} \rightarrow \text{Radar} \rightarrow \text{Training}.
+\end{equation}
+Its steps were to build a forest environment in Blender, generate a LiDAR-like point cloud, and convert that point cloud into a radar representation for training. Relative to the old pipeline, the new version makes the intermediate representation closer to the LiDAR BEV input used later by the learning model and therefore aligns the simulation path more directly with the conditioning modality.
+
+\begin{table}[t]
+\caption{Old and New Simulation Pipelines from the Final Slides}
+\centering
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.15\linewidth}>{\raggedright\arraybackslash}p{0.75\linewidth}}
+\toprule
+Version & Steps \\
+\midrule
+Old & Blender $\rightarrow$ Depth $\rightarrow$ Radar $\rightarrow$ Training; build forest environment in Blender; generate depth maps; convert depth to radar representation. \\
+New & Blender 3D model $\rightarrow$ Point cloud $\rightarrow$ Radar $\rightarrow$ Training; build forest environment in Blender; generate LiDAR-like point cloud; convert LiDAR-like point cloud to radar representation. \\
+\bottomrule
+\end{tabular}
+\label{tab:pipelines}
+\end{table}
+
+\subsection{LiDAR BEV to Radar BEV Formulation}
+
+The learning problem in the final slides is to map a clean geometric LiDAR BEV input to a noisy and sparse radar BEV output:
 \begin{equation}
 \mathrm{Radar}_{pred} \approx \mathrm{Radar}_{GT}.
 \end{equation}
-This mapping is difficult because LiDAR provides accurate structure, while radar includes noise, multipath effects, sparse reflections, and ambiguity. The same LiDAR geometry may correspond to multiple plausible radar measurements.
+The key challenge is that LiDAR provides accurate structure, while radar contains noise, multipath effects, and sparse reflections. The same LiDAR geometry may therefore correspond to multiple plausible radar measurements.
 
 Instead of direct regression,
 \begin{equation}
 \mathrm{Radar} = f(\mathrm{LiDAR}),
 \end{equation}
-we model the conditional distribution
+the project models the conditional distribution
 \begin{equation}
 p(\mathrm{Radar}\mid\mathrm{LiDAR}).
 \end{equation}
-The diffusion model starts from noise, conditions on the LiDAR BEV input, and gradually generates a radar BEV output. The model is intended to learn reflection intensity patterns, sparsity distribution, and sensor noise characteristics.
+The diffusion model starts from noise, conditions on the LiDAR BEV input, and gradually generates a radar BEV output. This follows the general denoising diffusion probabilistic model formulation in \cite{ddpm}. According to the final slides, the model is intended to learn reflection intensity patterns, sparsity distribution, and sensor noise characteristics. In other words, the model is not only expected to place strong returns in roughly correct geometric regions, but also to reproduce the sparse and noisy appearance that distinguishes radar BEV from LiDAR BEV.
 
-Training used the IQ1M dataset from CMU \cite{iq1m}, which includes video, radar, LiDAR, and IMU data across varied scenes. The training objective combined noise prediction and perceptual reconstruction:
+Training used the IQ1M dataset from CMU \cite{iq1m}, which includes video, radar, LiDAR, and IMU data across varied scenes. The final slides define the training objective as
 \begin{equation}
 \mathcal{L}_{total}=0.5\mathcal{L}_{noise}+0.5\mathcal{L}_{perceptual},
 \end{equation}
+with perceptual loss
 \begin{equation}
 \mathcal{L}_{perceptual}=1.0\mathcal{L}_{1}+0.5\mathcal{L}_{SSIM}+0.5\mathcal{L}_{LPIPS}.
 \end{equation}
+Here $\mathcal{L}_{SSIM}$ refers to structural similarity \cite{ssim}, while $\mathcal{L}_{LPIPS}$ refers to a learned perceptual similarity metric \cite{lpips}. These choices are consistent with the qualitative goal in the slides: generated radar BEV should resemble the overall structure and perceptual appearance of real radar rather than only minimize pointwise error.
 
 \section{Results}
 
-The hardware result is a working multi-sensor capture system with 24 GHz radar, 77 GHz radar, and stereo imagery. Indoor data collection confirmed the capture pipeline and provided an initial dataset for evaluation. The final system direction remains focused on collecting real data in forest environments, but the indoor dataset helped validate synchronization and data handling before outdoor deployment.
+\subsection{Indoor Data Collection and Baseline Transfer Gap}
 
-The dataset limitation motivated simulation-based training. An initial SA-Radar-based image-to-radar generation experiment \cite{saradar} was adopted as a baseline. On RADDet 77 GHz data \cite{raddet}, the reconstruction appeared good, but on our indoor 77 GHz data the reconstruction was poor. This result indicated a domain gap between existing radar-generation examples and our collected indoor radar data.
+The hardware result of the project is a working multi-sensor capture system with 24 GHz radar, 77 GHz radar, and stereo imagery. Indoor data collection confirmed the capture pipeline and provided an initial dataset for evaluation before outdoor deployment.
 
-The updated diffusion model was evaluated on IQ1M splits. Figure~\ref{fig:bev_examples} shows three qualitative examples. In each row, the left panel is the LiDAR BEV input, the middle panel is the radar BEV prediction, and the right panel is the radar BEV ground truth. The predictions capture radar-like structure and noise, while the ground-truth radar maps remain sparse and ambiguous, matching the key challenge described in the problem setup.
+The final slides also report an adopted SA-Radar image-to-radar generation baseline \cite{saradar}. On RADDet 77 GHz data \cite{raddet}, the reconstruction was reported as good, while on our indoor 77 GHz data the reconstruction was reported as poor. This comparison highlights a domain gap between existing radar-generation examples and the project's collected data. It also motivates why the project moved beyond simply reusing an existing image-to-radar baseline and instead focused on a pipeline better matched to its own sensing setup.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.98\linewidth]{saradar_example_a.png}\\[0.35em]
+\includegraphics[width=0.98\linewidth]{saradar_example_b.png}
+\caption{Two SA-Radar examples included in the final slides. The slides report good reconstruction on RADDet 77 GHz data and poor reconstruction on the project's indoor 77 GHz data, highlighting the transfer gap.}
+\label{fig:saradar}
+\end{figure}
+
+\subsection{Diffusion Model Qualitative Examples}
+
+The updated diffusion model was evaluated on IQ1M splits. Figure~\ref{fig:bev_examples} shows three qualitative examples. In each row, the left panel is the LiDAR BEV input, the middle panel is the radar BEV prediction, and the right panel is the radar BEV ground truth. The predictions capture radar-like structure and noise, while the ground-truth radar maps remain sparse and ambiguous, matching the problem setup in the final slides. Visually, the model preserves broad range--azimuth patterns and large-scale return regions, but the examples also make clear that radar remains much less geometrically clean than LiDAR and that a one-to-many ambiguity still exists even when the global scene structure is similar.
 
 \begin{figure}[t]
 \centering
@@ -129,6 +188,8 @@ The updated diffusion model was evaluated on IQ1M splits. Figure~\ref{fig:bev_ex
 \label{fig:bev_examples}
 \end{figure}
 
+\subsection{Quantitative Losses}
+
 \begin{table}[t]
 \caption{Diffusion Model Losses for LiDAR BEV to Radar BEV}
 \centering
@@ -145,15 +206,15 @@ Test (other 3 seq) & 0.0307 & 0.5531 & 0.2919 \\
 \label{tab:losses}
 \end{table}
 
-The training split obtained a total loss of 0.1571, while the validation and test splits produced total losses of 0.2305 and 0.2838. Testing on another three sequences produced a total loss of 0.2919. The higher perceptual losses on test splits show that generalization remains difficult even when noise loss stays close across splits.
+The training split obtained a total loss of 0.1571, while the validation and test splits produced total losses of 0.2305 and 0.2838. Testing on another three sequences produced a total loss of 0.2919. The noise losses remain relatively close across splits, while the perceptual losses increase on validation and test data, indicating that generalization remains challenging. The split structure shown in the slides also matters here: train, validation, and test each use 10 sequences, and the extra three-sequence test emphasizes out-of-split behavior rather than only within-split reconstruction quality.
 
 \section{Discussion}
 
-The final project results support the central motivation: radar is promising for forest navigation, but the main bottleneck is data. Real outdoor dual-radar data are difficult to collect at 20 m/s, and existing image-to-radar generation does not directly transfer to our indoor radar data. The revised simulation pipeline and LiDAR-conditioned diffusion model therefore provide a practical path toward generating radar-like BEV data for training.
+The final project results support two main conclusions from the slides. First, radar remains promising for forest navigation because it is more robust than camera and LiDAR sensing under occlusion and adverse weather. Second, the main bottleneck is data rather than a lack of candidate model structure. Real outdoor dual-radar data are difficult to collect at 20 m/s, which is why the simulation pipeline and the LiDAR-to-radar generation problem became central to the project. The project therefore uses modeling choices to compensate for data scarcity: the old and new pipelines organize synthetic data generation, while the diffusion model organizes uncertainty in the LiDAR-to-radar mapping.
 
-The results also show why the mapping should not be treated as a simple deterministic conversion. LiDAR captures clean geometry, while radar observations are noisy, sparse, and affected by multipath. Modeling $p(\mathrm{Radar}\mid\mathrm{LiDAR})$ better matches the one-to-many nature of the task than direct regression. However, the current results are preliminary and should be interpreted as progress toward a simulation and training pipeline, not as a complete dual-radar fusion system.
+Including the old pipeline is useful because it shows the evolution of the project's thinking. The Blender-to-depth-to-radar pipeline provided an initial direction for synthetic data generation, while the updated Blender-3D-model-to-point-cloud-to-radar pipeline moved the representation closer to the LiDAR BEV conditioning used by the diffusion model. In parallel, the SA-Radar comparison showed that transferring directly from existing radar-generation settings to the project's own indoor data was not sufficient.
 
-Future work will focus on collecting real forest data, building a radar simulation pipeline adapted to 24 GHz radar, and combining 24 GHz and 77 GHz radar measurements for fusion. The long-term objective is a perception system that uses 24 GHz penetration and 77 GHz resolution together for more reliable high-speed drone navigation in cluttered forests.
+The current results should therefore be interpreted as progress toward a complete radar-fusion pipeline rather than a finished fusion system. The hardware stack, indoor data collection, old and new simulation pipelines, SA-Radar baseline, and diffusion model together form the current state of the project. The final slides identify three future directions: collect real data in forest environments, build a radar simulation pipeline from images adapted to 24 GHz radar, and combine 24 GHz and 77 GHz radar for fusion. Taken together, these directions indicate that the next stage of the project is not just to scale the current model, but to close the loop between real sensing, simulation fidelity, and eventual dual-band fusion.
 
 \section*{Acknowledgements}
 
@@ -171,6 +232,9 @@ Analog Devices, ``Evaluating the TinyRad 24 GHz demonstration platform,'' 2020.
 \bibitem{iwr1843}
 Texas Instruments, ``IWR1843BOOST mmWave radar evaluation module,'' 2024.
 
+\bibitem{blender}
+Blender Foundation, ``Introduction --- Blender Manual,'' 2024. [Online]. Available: \url{https://docs.blender.org/manual/en/latest/getting_started/about/introduction.html}
+
 \bibitem{saradar}
 W. Xiao, H. Huang, C. Zhong, Y. Lin, N. Wang, X. Chen, Z. Chen, S. Zhang, S. Yang, P. Merriaux, L. Lei, and H. Zhao, ``Simulate Any Radar: Attribute-Controllable Radar Simulation via Waveform Parameter Embedding,'' arXiv:2506.03134, 2025. [Online]. Available: \url{https://arxiv.org/abs/2506.03134}
 
@@ -179,6 +243,15 @@ T. Huang, A. Prabhakara, C. Chen, J. Karhade, D. Ramanan, M. O'Toole, and A. Row
 
 \bibitem{raddet}
 A. Zhang, F. E. Nowruzi, and R. Laganiere, ``RADDet: Range-Azimuth-Doppler Based Radar Object Detection for Dynamic Road Users,'' arXiv:2105.00363, 2021. [Online]. Available: \url{https://arxiv.org/abs/2105.00363}
+
+\bibitem{ddpm}
+J. Ho, A. Jain, and P. Abbeel, ``Denoising Diffusion Probabilistic Models,'' arXiv:2006.11239, 2020. [Online]. Available: \url{https://arxiv.org/abs/2006.11239}
+
+\bibitem{ssim}
+Z. Wang, A. C. Bovik, H. R. Sheikh, and E. P. Simoncelli, ``Image Quality Assessment: From Error Visibility to Structural Similarity,'' \emph{IEEE Transactions on Image Processing}, vol. 13, no. 4, pp. 600--612, 2004.
+
+\bibitem{lpips}
+R. Zhang, P. Isola, A. A. Efros, E. Shechtman, and O. Wang, ``The Unreasonable Effectiveness of Deep Features as a Perceptual Metric,'' in \emph{Proc. IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR)}, 2018, pp. 586--595.
 
 \end{thebibliography}
 
