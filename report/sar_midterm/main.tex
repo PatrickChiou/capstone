@@ -1,0 +1,160 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[hidelinks]{hyperref}
+
+% ---- edit these two lines if needed ----
+\newcommand{\authorname}{Patrick Chiou}
+\newcommand{\authoremail}{pc82@rice.edu}
+
+\begin{document}
+
+\title{Dual-Band Radar for Drone Navigation:\\ Midterm Report on 77\,GHz SAR Imaging}
+
+\author{\IEEEauthorblockN{\authorname}
+\IEEEauthorblockA{Phi-Lab, Department of Electrical and Computer Engineering, Rice University, Houston, TX, USA\\
+\authoremail}}
+
+\maketitle
+
+\begin{abstract}
+Cameras and lidar degrade in fog, dust and vegetation, while millimeter-wave radar keeps working but has poor angular resolution. This project studies whether synthetic aperture radar (SAR) processing can give a small drone-scale radar useful maps, and how 24\,GHz and 77\,GHz radars compare in cluttered scenes. We built a handheld sensor rig with a 77\,GHz TI IWR1843, a 24\,GHz TinyRad and a stereo camera with an IMU, and recorded synchronized runs past concrete pillars. We implemented time-domain back-projection SAR for the 77\,GHz radar, using visual--inertial odometry to give every chirp its own pose. The resulting maps place the two nearest pillars where stereo depth places them. Controlled comparisons show that heading change dominates image quality: turning segments are 1.4--2.5$\times$ sharper than straight ones in all three trajectories tested. A random-phase control shows that coherent integration across frames does not yet add focus.
+\end{abstract}
+
+\section{Introduction}
+Small drones that fly under canopies or through smoke cannot rely on cameras or lidar alone. Millimeter-wave (mmWave) radar is robust to these conditions and has become common in robotics~\cite{harlow2024survey}; with careful processing it can even form images through fog~\cite{guan2020fog}. The choice of carrier frequency is a trade-off: lower frequencies are attenuated less by foliage~\cite{itu833}, while higher frequencies allow wider bandwidth and finer resolution for the same antenna size~\cite{iovescu2017}. Comparing a 24\,GHz and a 77\,GHz radar on the same platform is the long-term goal of this project.
+
+The main weakness of compact radars is angular resolution. With an aperture of a few wavelengths, a target is smeared over tens of degrees. SAR overcomes this by moving the radar and combining echoes coherently as if they came from one large antenna~\cite{soumekh1999,richards2014}. This requires the radar position for every pulse to within a fraction of a wavelength, which is about 1\,mm at 77\,GHz. Near-field mmWave SAR has been shown with precise scanners~\cite{yanik2019}, and recent work uses robot odometry for motion compensation~\cite{huang2026rpm}.
+
+The project has three tasks: (1) collect 24 and 77\,GHz data under controlled conditions as a baseline; (2) implement SAR processing to understand how radar parameters affect resolution and detection; and (3) compare the two bands in environments with vegetation and obstacles. This midterm report covers Task~1 and the 77\,GHz part of Task~2. Our contributions so far are a synchronized dual-radar and visual--inertial dataset, a back-projection SAR pipeline with per-chirp motion compensation, and a controlled analysis of what makes the resulting maps sharp.
+
+\section{Methods}
+\subsection{Sensor Rig and Data Collection}
+The rig carries a TI IWR1843BOOST radar with a DCA1000 capture board for raw ADC samples, an Analog Devices TinyRad 24\,GHz radar, and a ZED~2i stereo camera ($2208\times1242$ at 15\,fps, IMU at 397\,Hz). Each sensor is recorded by an independent process sharing one wall clock. Table~\ref{tab:radar} lists the 77\,GHz settings. The rig is carried by hand. Nine sequences were recorded on Sep.~3, 2026, along a covered walkway with concrete pillars: five pilot runs and four main runs of 41--57\,s, which are analyzed here. In the main runs the rig was walked along straight segments joined by U-turns (Trajectories~1 and~3) or moved freely (Trajectory~2).
+
+\begin{table}[t]
+\caption{IWR1843 Configuration}
+\label{tab:radar}
+\centering
+\begin{tabular}{@{}ll@{}}
+\toprule
+Parameter & Value \\
+\midrule
+Sweep & 77.0--78.7\,GHz, 1.72\,GHz over the ADC window \\
+Chirp & 33.5\,MHz/$\mu$s, 256 samples at 5\,Msps \\
+Frame & 64 loops $\times$ 3 TX (TDM) $\times$ 4 RX, 34\,ms, 20\,fps \\
+Range res. / max & 8.7\,cm / 22.4\,m \\
+Velocity res. / max & 5.6\,cm/s / $\pm$1.79\,m/s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Synchronization and Trajectory}
+The stereo recording is replayed with the ZED SDK to obtain visual--inertial odometry (VIO) at the camera rate. Because SAR needs a pose at every chirp, we densify this trajectory to the IMU rate: each 66\,ms interval between two VIO poses is solved as a boundary-value problem in which the gyroscope and accelerometer supply the shape and the end points are pinned to VIO, so drift cannot accumulate. Chirp poses are then interpolated (linear in position, SLERP in rotation) and moved to the radar frame with the camera--radar extrinsic calibration.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, node distance=4mm and 4mm,
+  box/.style={draw, rounded corners=1pt, align=center, minimum height=9mm, inner sep=1.5pt, text width=14.5mm},
+  arr/.style={-{Stealth[length=1.6mm]}, thick}]
+\node[box] (adc) {Raw ADC\\64 loops$\times$8 ch.};
+\node[box, right=of adc] (fft) {Range FFT,\\leakage\\removal};
+\node[box, right=of fft] (bp) {Back-\\projection,\\FOV mask};
+\node[box, right=of bp] (win) {20-frame\\windows,\\autofocus};
+\node[box, below=of adc] (cam) {Stereo\\camera + IMU};
+\node[box, below=of fft] (vio) {VIO, IMU-rate\\densification};
+\node[box, below=of bp] (pose) {Pose per\\chirp};
+\node[box, below=of win] (map) {Power average\\$\rightarrow$ SAR map};
+\draw[arr] (adc) -- (fft); \draw[arr] (fft) -- (bp); \draw[arr] (bp) -- (win);
+\draw[arr] (cam) -- (vio); \draw[arr] (vio) -- (pose); \draw[arr] (pose) -- (bp);
+\draw[arr] (win) -- (map);
+\end{tikzpicture}
+\caption{Processing pipeline. Each radar frame is back-projected onto a world-fixed grid using a per-chirp pose from VIO; frames are then combined in sliding windows and averaged into one map.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Back-Projection SAR}
+Fig.~\ref{fig:pipeline} summarizes the pipeline. We use the eight virtual channels formed by TX1 and TX3 with the four receivers, which make a uniform horizontal array with half-wavelength spacing; the raised TX2 row is left out because the map is a horizontal slice. Each chirp is range-transformed with a Hann window and $4\times$ zero padding, with the samples centered so that the FFT phase refers to the middle of the sweep. Subtracting the mean over the 64 loops removes zero-Doppler components, chiefly antenna leakage. For a pixel $\mathbf{p}$ and chirp--channel $c$ with transmitter and receiver positions $\mathbf{t}_c$, $\mathbf{r}_c$, the image is
+\begin{equation}
+I(\mathbf{p}) = \sum_{c} S_c\!\left(R_c\right) e^{-j 2 k R_c},\;\;
+R_c = \tfrac{1}{2}\big(\lVert\mathbf{p}-\mathbf{t}_c\rVert + \lVert\mathbf{p}-\mathbf{r}_c\rVert\big),
+\end{equation}
+where $S_c$ is the interpolated range spectrum and $k$ the wavenumber at the center of the ADC window. The sum runs over 512 chirp--channels per frame, restricted to a field-of-view mask ($\pm50^\circ$ azimuth, $\pm20^\circ$ elevation, 0.6--10\,m). Pixels lie on a 5\,cm grid in a horizontal plane at the median radar height.
+
+\subsection{Multi-Frame Integration and Evaluation}
+Frames are grouped into 20-frame sliding windows. Within a window, each frame receives one phase correction $\phi_f$ chosen to maximize $\sum|I|^4$, a standard sharpness-based autofocus~\cite{fienup2003,morrison2009mca}, and the frames are summed coherently. Window powers $|I|^2$ are then averaged incoherently into the final map. We report the sharpness $S = N\sum_i P_i^2/(\sum_i P_i)^2$ of the map power $P$ over its $N$ covered pixels, which is 1 for uniform energy and grows as energy concentrates. Three experiments isolate the factors behind image quality: a single-frame preprocessing ablation; straight versus turning segments (80 frames each) within the same trajectory; and a control in which each frame's phase is replaced by a random one. Heading was taken from VIO and checked against the integrated gyroscope (agreement within 5\%).
+
+\section{Results (Partial)}
+\subsection{Data Collection}
+All four main sequences passed integrity checks for the IWR1843, TinyRad and camera streams. One sequence contains a 137\,ms IMU dropout and was left out of the analysis below. The TinyRad data are recorded but not yet processed.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_result.pdf}
+\caption{Trajectory 2. (a) Camera view at the middle of the segment. (b) SAR map from 160 frames; green is the radar path and cyan is stereo depth within $\pm$0.4\,m of the radar height. The brightest returns coincide with the two nearest pillars (P1, P2).}
+\label{fig:result}
+\end{figure}
+
+\subsection{SAR Map}
+Fig.~\ref{fig:result} shows an 8\,s map from Trajectory~2. The two strongest returns fall on pillars P1 and P2, where stereo depth also places them, and both appear as compact returns.
+
+\subsection{Preprocessing}
+Fig.~\ref{fig:ablation} applies the preprocessing to a single frame from Trajectory~1. The effective number of pixels holding the energy drops by 36\% (from 10{,}255 to 6{,}562), mostly from the field-of-view mask ($-42\%$ alone), and the energy within 1.5\,m of the radar falls from 1.9\% to 0.08\% once leakage is removed. The diagonal streak, however, remains.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_ablation.pdf}
+\caption{One frame of Trajectory 1 with (a) baseline and (b) improved preprocessing. Leakage at the radar and out-of-view arcs disappear, but the streak along the line of sight remains. The arrow shows the radar boresight.}
+\label{fig:ablation}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_motion.pdf}
+\caption{Same processing, same trajectory: straight segments (top) versus turning segments (bottom), 80 frames each. Turning views the scene from many headings and gives compact returns; straight motion leaves targets smeared along range arcs. $S$ is the map sharpness.}
+\label{fig:motion}
+\end{figure*}
+
+\subsection{Motion Geometry and Coherence}
+Fig.~\ref{fig:motion} and Table~\ref{tab:motion} compare straight and turning segments. In every trajectory the turning segment is sharper, by a factor of 1.4 to 2.5. The heading change separates the two groups (13--25$^\circ$ versus 99--151$^\circ$), whereas the sideways share of the speed is 10--22\% in both. The last two columns compare the coherent window sum with an incoherent sum: using random phases gives nearly the same gain as using the measured ones. Consistently, the autofocus corrections have an RMS of 83--85$^\circ$, close to the 104$^\circ$ expected for uniformly random phases.
+
+\begin{table}[t]
+\caption{Straight vs.\ Turning Segments}
+\label{tab:motion}
+\centering
+\begin{tabular}{@{}llrrcc@{}}
+\toprule
+ & & Heading & & \multicolumn{2}{c}{Coh./incoh. gain} \\
+\cmidrule(l){5-6}
+Traj. & Segment & span & $S$ & real $\phi$ & random $\phi$ \\
+\midrule
+1 & straight & 13$^\circ$ & 74 & 1.76 & 1.75 \\
+1 & turning & 151$^\circ$ & 103 & 1.78 & 1.58 \\
+2 & straight & 18$^\circ$ & 141 & 1.40 & 1.50 \\
+2 & turning & 99$^\circ$ & 205 & 1.55 & 1.52 \\
+3 & straight & 25$^\circ$ & 114 & 1.37 & 1.57 \\
+3 & turning & 146$^\circ$ & 281 & 1.67 & 1.59 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion (Partial)}
+The results point to geometry rather than processing as the main limit on image quality. An eight-element half-wavelength array resolves about $2/8$\,rad ($\approx\!14^\circ$), so a single frame turns each target into an arc of fixed range. When the platform moves straight, successive frames see the target from nearly the same direction and the arcs pile up into the streaks of Fig.~\ref{fig:ablation}. When it turns, arcs from different headings intersect only at the true target, much like triangulation. Because the random-phase control matches the measured phases, this benefit currently comes from multi-look averaging, not from a longer synthetic aperture: true coherent SAR occurs only within one 34\,ms frame, where the platform moves about 5\,cm. Coherence across frames would require relative pose errors below $\lambda/4\approx0.96\,\mathrm{mm}$ while the platform moves about 6\,cm between frames, more than the half-wavelength sampling that SAR assumes. Sharpness-based autofocus can also fit speckle, so higher sharpness alone should not be read as better focus.
+
+These findings are partial. Stereo depth and SAR share the same VIO trajectory, so their agreement does not prove absolute accuracy, and sharpness measures concentration rather than localization error. All data come from one site. For the rest of the project we plan: a corner-reflector experiment to measure the point-spread function and test whether cross-frame coherence is achievable (Task~1); recordings designed for SAR, such as lateral passes and orbits; a direct comparison of coherent and incoherent integration; and processing of the TinyRad data with the same pipeline to compare the two bands, including scenes with vegetation (Task~3).
+
+\section*{Acknowledgements}
+The author thanks the members of Phi-Lab at Rice University for discussions and support with the sensor rig. Claude (Anthropic) was used to help analyze code and data and to draft text; all results were checked by the author.
+
+\section*{CRediT Author Statement}
+Following the CRediT taxonomy~\cite{credit} (\url{https://credit.niso.org/}): \textbf{\authorname}: Conceptualization, Methodology, Software, Investigation, Data curation, Formal analysis, Visualization, Writing -- original draft, Writing -- review \& editing.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
