@@ -1,0 +1,135 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[hidelinks]{hyperref}
+
+% ---- edit these two lines if needed ----
+\newcommand{\authorname}{Patrick Chiou}
+\newcommand{\authoremail}{pc82@rice.edu}
+
+\begin{document}
+
+\title{Dual-Band Radar for Drone Navigation:\\ Final Report on 77\,GHz Handheld SAR Imaging}
+
+\author{\IEEEauthorblockN{\authorname}
+\IEEEauthorblockA{Phi-Lab, Department of Electrical and Computer Engineering, Rice University, Houston, TX, USA\\
+\authoremail}}
+
+\maketitle
+
+\begin{abstract}
+Millimeter-wave radar keeps working in fog, dust and vegetation, but a compact radar has poor angular resolution. We asked whether synthetic aperture radar (SAR) processing can sharpen the maps of a handheld 77\,GHz radar whose motion is tracked by visual--inertial odometry (VIO). We built a rig with a TI IWR1843, a 24\,GHz TinyRad and a stereo camera with an IMU, and implemented back-projection SAR with a pose for every chirp. Within one 34\,ms frame, SAR is real: random phases make the image 2.46$\times$ less sharp, and the measured resolution follows SAR theory over 364 frames. A same-target test shows that the sharper maps we earlier attributed to heading diversity, essentially triangulation, are explained by range. Across frames, however, coherence is absent even for two neighboring frames. Six correction methods, including TwinFocus-style and regularized autofocus, timestamp repair and VIO--IMU fusion, improved only the data they were fitted on. The radar phase is stable, and simulations with the real trajectory reproduce the measurements only with $\geq$1--2\,mm of per-frame position error, consistent with the 3--5\,mm noise we estimate for VIO. Incoherent stitching of frames is the practical method; cross-frame SAR needs sub-millimeter positioning.
+\end{abstract}
+
+\section{Introduction}
+Small drones that fly under canopies or through smoke cannot rely on cameras or lidar alone. Millimeter-wave (mmWave) radar is robust to these conditions~\cite{harlow2024survey,guan2020fog}. Lower carrier frequencies pass foliage better~\cite{itu833}, while higher ones allow finer resolution for the same antenna size~\cite{iovescu2017}; comparing a 24 and a 77\,GHz radar on one platform is the long-term goal of this project. The main weakness of compact radars is angular resolution: an aperture of a few wavelengths smears a target over tens of degrees. SAR moves the radar and combines echoes coherently as if from one large antenna~\cite{soumekh1999,richards2014}, but needs every pulse position to within a fraction of a wavelength, about 1\,mm at 77\,GHz. This has been shown with precise scanners~\cite{yanik2019} and, recently, with robot odometry~\cite{huang2026rpm} and handheld autofocus~\cite{li2026twinfocus}.
+
+The project had three tasks: (1) collect 24 and 77\,GHz data under controlled conditions; (2) implement SAR processing and understand what limits resolution; (3) compare the bands in cluttered scenes. This report covers Task~1 and the 77\,GHz part of Task~2. Our contributions are a synchronized dual-radar and visual--inertial dataset; a back-projection pipeline with per-chirp motion compensation; evidence that single-frame SAR works and is not triangulation; and a systematic test, with held-out scoring and controls, of why coherence across frames fails.
+
+\section{Methods}
+\subsection{Rig, Data and Trajectory}
+The handheld rig carries a TI IWR1843BOOST radar with a DCA1000 for raw ADC samples (77.0--78.7\,GHz, 33.5\,MHz/$\mu$s, 256 samples at 5\,Msps; 64 loops $\times$ 3 TX $\times$ 4 RX per 34\,ms frame at 20\,fps; 8.7\,cm range resolution), an Analog Devices TinyRad 24\,GHz radar, and a ZED~2i stereo camera (15\,fps, IMU at 397\,Hz). Four main runs of 41--57\,s were recorded along a walkway with concrete pillars, walking straight segments joined by U-turns or moving freely; three are analyzed. The stereo recording is replayed to obtain VIO at the camera rate, densified to the IMU rate by pinning each 66\,ms interval to its two VIO poses, and interpolated to every chirp.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\scriptsize, node distance=4mm and 4mm,
+  box/.style={draw, rounded corners=1pt, align=center, minimum height=9mm, inner sep=1.5pt, text width=14.5mm},
+  arr/.style={-{Stealth[length=1.6mm]}, thick}]
+\node[box] (adc) {Raw ADC\\64 loops$\times$8 ch.};
+\node[box, right=of adc] (fft) {Range FFT,\\leakage\\removal};
+\node[box, right=of fft] (bp) {Back-\\projection,\\FOV mask};
+\node[box, right=of bp] (win) {Combine\\frames};
+\node[box, below=of adc] (cam) {Stereo\\camera + IMU};
+\node[box, below=of fft] (vio) {VIO, IMU-rate\\densification};
+\node[box, below=of bp] (pose) {Pose per\\chirp};
+\node[box, below=of win] (map) {SAR map};
+\draw[arr] (adc) -- (fft); \draw[arr] (fft) -- (bp); \draw[arr] (bp) -- (win);
+\draw[arr] (cam) -- (vio); \draw[arr] (vio) -- (pose); \draw[arr] (pose) -- (bp);
+\draw[arr] (win) -- (map);
+\end{tikzpicture}
+\caption{Processing pipeline. Each frame is back-projected onto a world-fixed grid with a VIO pose per chirp; frames are then combined coherently or incoherently.}
+\label{fig:pipeline}
+\end{figure}
+
+\subsection{Back-Projection SAR}
+Fig.~\ref{fig:pipeline} summarizes the pipeline. The eight virtual channels of TX1 and TX3 form a uniform half-wavelength horizontal array. Each chirp is range-transformed (Hann window, $4\times$ zero padding, centered samples) and the mean over the 64 loops is subtracted to remove antenna leakage. For pixel $\mathbf{p}$ and chirp--channel $c$ with transmitter and receiver at $\mathbf{t}_c$, $\mathbf{r}_c$,
+\begin{equation}
+I(\mathbf{p}) = \sum_{c} S_c(R_c)\, e^{-j 2 k R_c},\;\;
+R_c = \tfrac{1}{2}\big(\lVert\mathbf{p}-\mathbf{t}_c\rVert + \lVert\mathbf{p}-\mathbf{r}_c\rVert\big),
+\end{equation}
+summed over 512 chirp--channels within a field-of-view mask ($\pm50^\circ$ azimuth, $\pm20^\circ$ elevation, 0.6--10\,m), on a 5\,cm grid at the median radar height.
+
+\subsection{Combining Frames and Evaluation}
+Frames are combined in 20-frame windows, either incoherently ($\sum_f|I_f|^2$, ``stitching'') or coherently ($|\sum_f I_f|^2$). Image concentration is measured by the sharpness $S=N\sum_i P_i^2/(\sum_i P_i)^2$ of the power $P$ over $N$ pixels. Coherence is tested with a random-phase control: the \emph{coherence ratio} is $S$ with the measured phases divided by $S$ with a random phase per frame; it is 1 when frames add like noise. Localization is measured as the share of energy within 0.3\,m of stereo-depth points divided by their area share (enrichment). Because autofocus can raise $S$ on any data, every correction is fitted on half of a 1\,m checkerboard of each map and scored on the other half, over 24 windows from six straight and turning segments, and compared with the same search on frames whose phases were scrambled first.
+
+\subsection{Cross-Frame Corrections and Diagnostics}
+We tested: TwinFocus-style autofocus~\cite{li2026twinfocus} (one phase per frame, Adam, maximizing SSIM with a reference built from stereo depth); sharpness autofocus~\cite{fienup2003,morrison2009mca}; a per-frame time-offset search, coarse to fine to escape phase wrapping, with a Tikhonov penalty on offset changes and size, using either sharpness or the incoherent map as the objective; timestamps rebuilt from the radar's hardware frame counter, with late frames re-imaged; VIO re-densified with an IMU time offset and rotation estimated from the data, and a least-squares VIO--IMU smoother; and a per-frame horizontal position offset estimated by the radar itself. As diagnostics we measured the phase of the internal TX--RX coupling, scanned a global radar--VIO time offset over $\pm$120\,ms, and simulated scenes with the real trajectory and array.
+
+\section{Results}
+\subsection{SAR Map}
+All four runs passed integrity checks; one has a 137\,ms IMU dropout and was excluded. Fig.~\ref{fig:result} shows an 8\,s map: the two strongest returns fall where stereo depth places pillars P1 and P2. Preprocessing reduces the effective number of lit pixels by 36\%, mostly through the field-of-view mask.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_result.pdf}
+\caption{(a) Camera view. (b) SAR map from 160 frames; green is the radar path, cyan is stereo depth within $\pm$0.4\,m of radar height. The brightest returns coincide with the nearest pillars P1 and P2.}
+\label{fig:result}
+\end{figure}
+
+\subsection{SAR, Not Triangulation}
+In the midterm report turning segments were 1.4--2.5$\times$ sharper than straight ones, and we attributed this to heading diversity: arcs from many headings intersecting at the target, which is triangulation rather than SAR. A same-target test refutes this. For 19 pillars seen during both straight walking and turning, the turning view was better in only 8/19 (position error), 8/19 (enrichment) and 6/19 (width). Range explains the differences (Spearman $\rho=0.67$ with error, $0.59$ with width): the closer view won 7 of 9 times when it was the turning view and 9 of 10 when it was the straight view, and after controlling for range turning was slightly worse. Within one frame, SAR itself is real: replacing the 64 loop phases with random ones lowers sharpness by a median 2.46$\times$ (SAR better in 25 of 30 frames), and enrichment drops from 2.28 to 1.12, the level of the real aperture alone (1.17). Over 364 frames the measured cross-range width follows $R\lambda/(L\cos\theta + 2v_\perp T)$ (Spearman 0.62, median measured/predicted 0.84), where $L$ is the array length and $2v_\perp T$ the aperture added by motion during the frame.
+
+\subsection{Coherence Across Frames}
+Across frames the measured phases are no better than random. The coherence ratio is 1.006 for two neighboring frames and 1.04 for 20 frames, while a simulation with exact positions gives 2.2 (Fig.~\ref{fig:crossframe}a). Table~\ref{tab:fixes} lists the corrections: each improves the blocks it was fitted on and none improves the held-out blocks more often than the scrambled-phase control. Sharpness autofocus raises fitted-block sharpness from 117 to 175 but lowers held-out sharpness from 84 to 72, i.e., it focuses speckle. Radar-estimated position offsets fitted on the two halves of the checkerboard are uncorrelated ($r=-0.01$). Simple stitching localizes as well as every corrected coherent map (held-out enrichment 1.99 vs.\ at most 2.04).
+
+\begin{table}[t]
+\caption{Cross-Frame Corrections: Windows Improved}
+\label{tab:fixes}
+\centering
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Method & Fitted blocks & Held-out blocks \\
+\midrule
+TwinFocus-style, SSIM$^a$ & 23/23 & 9/23 \\
+Sharpness autofocus$^b$ & 24/24 & 8/24 \\
+Time-offset search + Tikhonov$^b$ & 24/24 & 10/24 \\
+Time-offset search, self-reference$^b$ & 24/24 & 12/24 \\
+Control: search on scrambled frames$^b$ & 24/24 & 13/24 \\
+Hardware-clock timestamps$^c$ & -- & 12/24 \\
+VIO--IMU smoother$^c$ & -- & 13/24 \\
+Radar-estimated position offset$^c$ & 23/24 & 13/24 \\
+\bottomrule
+\end{tabular}\\[2pt]
+{\footnotesize $^a$SSIM vs.\ raw phases. $^b$Sharpness vs.\ hardware-clock data. $^c$Coherence ratio vs.\ random phases or vs.\ hardware-clock data.}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_crossframe.pdf}
+\caption{(a) Coherence ratio (measured / random-phase sharpness) versus frames combined, measured and simulated with the real trajectory and array. (b) Simulated ratio for 20 frames: exact poses; targets $\pm$0.5\,m off the image plane; extended targets; both; and per-frame position errors of 0.5--4\,mm. Dashed line: measured.}
+\label{fig:crossframe}
+\end{figure}
+
+\subsection{Cause}
+\emph{Timing} is not the cause: against the hardware counter (period 50.001\,ms, no dropped frames), 91\% of host timestamps lie within $-1.3$ to $+0.2$\,ms; the $\pm$7\,ms jitter reported earlier came from the 9\% that arrive 2--33\,ms late, and re-imaging them changed nothing. No global time offset restores coherence. \emph{The radar} is coherent: the coupling phase varies by 4--6$^\circ$ both within a frame and from frame to frame. \emph{Scene physics}, targets off the image plane or extended targets, lowers the simulated ratio only to about 1.5 (Fig.~\ref{fig:crossframe}b). Only a per-frame position error of 1--2\,mm or more brings it to the measured 1.04, and the phase differences between neighboring frames vary from pixel to pixel, as a position error predicts. The \emph{VIO} poses carry such errors: their double-differenced acceleration at 66\,ms has a standard deviation of 2--3.6\,m/s$^2$, against about 1\,m/s$^2$ measured by the IMU, implying 3--5\,mm of noise per pose. We also found a 45--60\,ms IMU-to-VIO time offset and a 3--5$^\circ$ IMU rotation, but after correcting them VIO and IMU still disagree by 7--15\,mm, and neither is a sub-millimeter reference.
+
+\section{Discussion}
+The 77\,GHz results separate what works from what does not. Inside one frame, all chirps are interpolated between the same two VIO poses, so their relative positions are smooth and SAR focuses as theory predicts. Different frames fall between different poses with independent errors of several millimeters, several times $\lambda/4=0.96$\,mm, so their phases are effectively random and no autofocus can recover them from these data: the corrections only fit noise, as the held-out scores and scrambled controls show. This also corrects the midterm claim that heading change dominates image quality; range does. TwinFocus succeeds under a different regime, about 0.5\,mm of pose error, near-field targets and an accurate twin~\cite{li2026twinfocus}.
+
+Limitations: all data come from one site; stereo depth shares the VIO trajectory, so it is a relative reference; the simulation omits noise and clutter; and the 24\,GHz data were recorded but not processed, so Task~3 remains open. For future work, corner reflectors at radar height would measure the position error directly from range residuals; sub-millimeter positioning (a rail, motion capture, or radar odometry validated on reflectors) is the prerequisite for cross-frame SAR; and the same pipeline, with incoherent stitching, can be applied to the TinyRad data.
+
+\section*{Acknowledgements}
+The author thanks the members of Phi-Lab at Rice University for discussions and support with the sensor rig. Claude (Anthropic) was used to help analyze code and data and to draft text; all results were checked by the author.
+
+\section*{CRediT Author Statement}
+Following the CRediT taxonomy~\cite{credit}: \textbf{\authorname}: Conceptualization, Methodology, Software, Investigation, Data curation, Formal analysis, Visualization, Writing -- original draft, Writing -- review \& editing.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
